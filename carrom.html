@@ -1,0 +1,206 @@
+import pygame
+import math
+
+# --- 1. SETTINGS & STYLING ---
+WIDTH, HEIGHT = 750, 850  # Extra height for Scoreboard
+FPS = 60
+BOARD_SIZE = 600
+OFFSET_X = (WIDTH - BOARD_SIZE) // 2
+OFFSET_Y = 180  # Space for header
+FRICTION = 0.986
+
+# --- COLORS ---
+# Classic Board
+BIRCH_WOOD = (245, 222, 179)
+FRAME_BROWN = (62, 39, 35)
+INNER_LINE = (80, 60, 50, 100)
+# Modern UI
+BG_DARK = (18, 18, 18)
+CYAN = (0, 255, 255)
+MAGENTA = (255, 0, 127)
+WHITE = (255, 255, 255)
+BLACK = (35, 35, 35)
+
+class Piece:
+    def __init__(self, x, y, radius, color, mass=1, p_type="pawn"):
+        self.pos = pygame.Vector2(x, y)
+        self.vel = pygame.Vector2(0, 0)
+        self.radius = radius
+        self.color = color
+        self.mass = mass
+        self.type = p_type
+
+    def update(self):
+        if self.vel.length() > 0:
+            self.pos += self.vel
+            self.vel *= FRICTION
+            if self.vel.length() < 0.2:
+                self.vel = pygame.Vector2(0, 0)
+
+    def draw(self, screen):
+        # Piece Shadow
+        pygame.draw.circle(screen, (30, 30, 30), (int(self.pos.x) + 2, int(self.pos.y) + 2), self.radius)
+        # Body
+        pygame.draw.circle(screen, self.color, (int(self.pos.x), int(self.pos.y)), self.radius)
+        # Shine/Detail
+        pygame.draw.circle(screen, (0, 0, 0), (int(self.pos.x), int(self.pos.y)), self.radius, 1)
+        if self.type == "striker":
+            pygame.draw.circle(screen, (255,255,255), (int(self.pos.x), int(self.pos.y)), self.radius - 5, 1)
+
+def resolve_collision(p1, p2):
+    rel_pos = p1.pos - p2.pos
+    dist = rel_pos.length()
+    if dist < p1.radius + p2.radius and dist > 0:
+        # Prevent Overlap
+        overlap = (p1.radius + p2.radius) - dist
+        correction = rel_pos.normalize() * (overlap / 2)
+        p1.pos += correction
+        p2.pos -= correction
+        # Elastic Collision
+        normal = rel_pos.normalize()
+        rel_vel = p1.vel - p2.vel
+        vel_along_normal = rel_vel.dot(normal)
+        if vel_along_normal < 0:
+            impulse = (2 * vel_along_normal) / (p1.mass + p2.mass)
+            p1.vel -= impulse * p2.mass * normal
+            p2.vel += impulse * p1.mass * normal
+
+def main():
+    pygame.init()
+    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    pygame.display.set_caption("Carrom King - Modern Classic")
+    clock = pygame.time.Clock()
+    font_main = pygame.font.SysFont("Arial", 36, bold=True)
+    font_small = pygame.font.SysFont("Arial", 20)
+
+    # --- INITIALIZE PIECES ---
+    striker = Piece(WIDTH//2, OFFSET_Y + 520, 22, CYAN, mass=2.2, p_type="striker")
+    pawns = []
+    # 6 White, 6 Black, 1 Queen
+    for i in range(12):
+        angle = math.radians(i * 30)
+        color = WHITE if i % 2 == 0 else BLACK
+        pawns.append(Piece(WIDTH//2 + math.cos(angle)*50, OFFSET_Y + 300 + math.sin(angle)*50, 14, color))
+    pawns.append(Piece(WIDTH//2, OFFSET_Y + 300, 15, MAGENTA, p_type="queen"))
+
+    pockets = [(OFFSET_X+25, OFFSET_Y+25), (WIDTH-OFFSET_X-25, OFFSET_Y+25), 
+               (OFFSET_X+25, OFFSET_Y+BOARD_SIZE-25), (WIDTH-OFFSET_X-25, OFFSET_Y+BOARD_SIZE-25)]
+
+    is_aiming = False
+    is_moving = False
+    turn = 1
+    scores = {1: 0, 2: 0}
+    game_over = False
+
+    running = True
+    while running:
+        screen.fill(BG_DARK)
+        mouse_pos = pygame.Vector2(pygame.mouse.get_pos())
+
+        # --- 2. MODERN UI: HEADERS & SCOREBOARD ---
+        turn_color = CYAN if turn == 1 else MAGENTA
+        header_text = font_main.render(f"PLAYER {turn}'S TURN", True, turn_color)
+        screen.blit(header_text, (WIDTH//2 - header_text.get_width()//2, 30))
+        
+        # Score Cards
+        pygame.draw.rect(screen, (40, 40, 40), (50, 80, 150, 70), border_radius=10)
+        pygame.draw.rect(screen, (40, 40, 40), (WIDTH-200, 80, 150, 70), border_radius=10)
+        s1_txt = font_small.render("PLAYER 1", True, CYAN)
+        s1_val = font_main.render(str(scores[1]), True, WHITE)
+        screen.blit(s1_txt, (70, 90)); screen.blit(s1_val, (70, 110))
+        s2_txt = font_small.render("PLAYER 2", True, MAGENTA)
+        s2_val = font_main.render(str(scores[2]), True, WHITE)
+        screen.blit(s2_txt, (WIDTH-180, 90)); screen.blit(s2_val, (WIDTH-180, 110))
+
+        # --- 3. CLASSIC BOARD DRAWING ---
+        # Outer Frame
+        pygame.draw.rect(screen, FRAME_BROWN, (OFFSET_X-20, OFFSET_Y-20, BOARD_SIZE+40, BOARD_SIZE+40), border_radius=5)
+        # Inner Board
+        pygame.draw.rect(screen, BIRCH_WOOD, (OFFSET_X, OFFSET_Y, BOARD_SIZE, BOARD_SIZE))
+        # Board Markings
+        pygame.draw.circle(screen, (100, 80, 70), (WIDTH//2, OFFSET_Y + 300), 105, 2)
+        pygame.draw.line(screen, (100, 80, 70), (OFFSET_X+80, OFFSET_Y+520), (WIDTH-OFFSET_X-80, OFFSET_Y+520), 3) # Bottom Rail
+        pygame.draw.line(screen, (100, 80, 70), (OFFSET_X+80, OFFSET_Y+80), (WIDTH-OFFSET_X-80, OFFSET_Y+80), 3) # Top Rail
+        # Pockets
+        for p in pockets:
+            pygame.draw.circle(screen, (10, 10, 10), p, 35)
+
+        # --- 4. EVENT HANDLING ---
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT: running = False
+            if not is_moving and not game_over:
+                if event.type == pygame.MOUSEBUTTONDOWN: is_aiming = True
+                if event.type == pygame.MOUSEBUTTONUP and is_aiming:
+                    direction = striker.pos - mouse_pos
+                    striker.vel = direction * 0.15
+                    is_aiming = is_moving = True
+                if event.type == pygame.MOUSEMOTION and not is_aiming:
+                    if OFFSET_X+80 < mouse_pos.x < WIDTH-OFFSET_X-80:
+                        striker.pos.x = mouse_pos.x
+                        striker.pos.y = OFFSET_Y+520 if turn == 1 else OFFSET_Y+80
+
+        # --- 5. AIMING ARROW ---
+        if is_aiming:
+            diff = striker.pos - mouse_pos
+            if diff.length() > 5:
+                angle = math.atan2(diff.y, diff.x)
+                length = min(diff.length() * 2.5, 250)
+                tip = striker.pos + pygame.Vector2(math.cos(angle), math.sin(angle)) * length
+                pygame.draw.line(screen, striker.color, striker.pos, tip, 4)
+                # Arrow Head
+                p1 = tip + pygame.Vector2(math.cos(angle + 2.8), math.sin(angle + 2.8)) * 20
+                p2 = tip + pygame.Vector2(math.cos(angle - 2.8), math.sin(angle - 2.8)) * 20
+                pygame.draw.polygon(screen, striker.color, [tip, p1, p2])
+
+        # --- 6. PHYSICS & POCKETS ---
+        objs = [striker] + pawns
+        for p in objs:
+            p.update()
+            # Cushions
+            if p.pos.x < OFFSET_X+25 or p.pos.x > WIDTH-OFFSET_X-25: p.vel.x *= -0.85
+            if p.pos.y < OFFSET_Y+25 or p.pos.y > OFFSET_Y+BOARD_SIZE-25: p.vel.y *= -0.85
+        
+        for i in range(len(objs)):
+            for j in range(i+1, len(objs)):
+                resolve_collision(objs[i], objs[j])
+
+        # Pocket Logic
+        for p in pawns[:]:
+            for pocket_pos in pockets:
+                if p.pos.distance_to(pygame.Vector2(pocket_pos)) < 35:
+                    scores[turn] += 50 if p.type == "queen" else 20
+                    pawns.remove(p)
+                    if not pawns: game_over = True
+
+        # Striker Foul
+        for pocket_pos in pockets:
+            if striker.pos.distance_to(pygame.Vector2(pocket_pos)) < 35:
+                scores[turn] = max(0, scores[turn]-10)
+                striker.vel *= 0
+                striker.pos = pygame.Vector2(WIDTH//2, OFFSET_Y + (520 if turn == 1 else 80))
+
+        for p in objs: p.draw(screen)
+
+        # --- 7. WINNER SCREEN ---
+        if game_over:
+            overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+            overlay.fill((0, 0, 0, 200))
+            screen.blit(overlay, (0,0))
+            winner = "PLAYER 1" if scores[1] > scores[2] else "PLAYER 2"
+            if scores[1] == scores[2]: winner = "TIE GAME"
+            win_txt = font_main.render(f"WINNER: {winner}", True, WHITE)
+            screen.blit(win_txt, (WIDTH//2 - win_txt.get_width()//2, HEIGHT//2))
+
+        # Turn Switch
+        if is_moving and all(o.vel.length() == 0 for o in objs):
+            is_moving = False
+            turn = 2 if turn == 1 else 1
+            striker.color = CYAN if turn == 1 else MAGENTA
+            striker.pos = pygame.Vector2(WIDTH//2, OFFSET_Y + (520 if turn == 1 else 80))
+
+        pygame.display.flip()
+        clock.tick(FPS)
+    pygame.quit()
+
+if __name__ == "__main__":
+    main()
